@@ -5,9 +5,9 @@ import { useLanguage } from "../../lib/use-language";
 import type { MeasureLoop } from "../../lib/score-loop";
 import styles from "./score-sync.module.css";
 
-export default function MeasureLoopControl({ loop, count, current, disabled, onOpen, onApply, onClear }: {
+export default function MeasureLoopControl({ loop, count, current, disabled, onOpen, onApply, onClear, unavailableMessage }: {
   loop: MeasureLoop | null; count: number; current: number; disabled: boolean;
-  onOpen: () => void; onApply: (start: number, end: number) => boolean; onClear: () => void;
+  onOpen: () => void; onApply: (start: number, end: number) => boolean; onClear: () => void; unavailableMessage?: string;
 }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
@@ -54,7 +54,7 @@ export default function MeasureLoopControl({ loop, count, current, disabled, onO
           return;
         }
         if (onApply(from, to)) close();
-        else setError(t("이 구간을 재생할 수 없어요. 반복 순서, BPM과 영상 길이를 확인해 주세요."));
+        else setError(unavailableMessage ?? t("이 구간을 재생할 수 없어요. 반복 순서, BPM과 영상 길이를 확인해 주세요."));
       }}>
       <div className={styles.speedHeading}><strong>{t("구간 반복")}</strong><button type="button" className={styles.speedClose} aria-label={t("구간 반복 설정 닫기")} onClick={close}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
       <div className={styles.loopFields}>

@@ -59,7 +59,7 @@ function session(storageFails = false) {
   const metadata = { youtubeUrl: 'https://youtu.be/abcdefghijk', fileName: 'score.pdf' };
   const env = {
     stopCountIn: () => {}, setExpanded: () => {},
-    measureLoopRef: { current: null }, clearMeasureLoop() { env.measureLoopRef.current = null; }, restartMeasureLoop: () => false, keyboardSeekRef: { current: null }, countdownTimerRef: { current: 42 }, desiredPlayingRef: { current: true }, playerReadyRef: { current: true },
+    modeRef: { current: "youtube" }, measureLoopRef: { current: null }, clearMeasureLoop() { env.measureLoopRef.current = null; }, restartMeasureLoop: () => false, keyboardSeekRef: { current: null }, countdownTimerRef: { current: 42 }, desiredPlayingRef: { current: true }, playerReadyRef: { current: true },
     lastSelectedTargetRef: { current: 90 }, youtubeRetryRef: { current: 1 },
     window: { clearInterval: id => cleared.push(id) },
     storeMetadata: changes => { if (storageFails) throw Error('storage unavailable'); Object.assign(metadata, changes); },
@@ -113,7 +113,7 @@ test('delayed YouTube seek samples cannot replace the selected measure during it
   let youtubeTime = 0;
   const env = {
     playerRef: { current: { getCurrentTime: () => youtubeTime, getDuration: () => 240, getPlayerState: () => 2 } },
-    playerReadyRef: { current: true }, measureLoopRef: { current: null }, clearMeasureLoop() { env.measureLoopRef.current = null; }, restartMeasureLoop: () => false, keyboardSeekRef: { current: null }, countdownTimerRef: { current: 42 }, desiredPlayingRef: { current: false },
+    playerReadyRef: { current: true }, modeRef: { current: "youtube" }, measureLoopRef: { current: null }, clearMeasureLoop() { env.measureLoopRef.current = null; }, restartMeasureLoop: () => false, keyboardSeekRef: { current: null }, countdownTimerRef: { current: 42 }, desiredPlayingRef: { current: false },
     lastProgressRef: { current: { time: 0, changedAt: 0 } }, pollFailuresRef: { current: 0 },
     setTime: value => { displayedTime = value; }, setPlaying: () => {}, setDuration: () => {},
     setError: message => assert.fail(message), performance: { now: () => 1000 },
@@ -268,7 +268,7 @@ test('zero count-in never renders a countdown badge, including the pending-posit
   }
   visit(source);
   assert.ok(condition);
-  const visible = new Function('countInSeconds', 'countdown', 'countdownMeasure', 'index', `return ${condition};`);
+  const visible = new Function('countInSeconds', 'countdown', 'countdownMeasure', 'index', `const mode="youtube"; return ${condition};`);
   assert.equal(visible(0, 0, 30, 30), false);
   assert.equal(visible(4, 4, 30, 30), true);
   assert.equal(visible(4, 0, 30, 30), true);

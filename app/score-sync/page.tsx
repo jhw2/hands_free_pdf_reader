@@ -8,6 +8,9 @@ import { readScoreGeometry, findVectorStaves, vectorBarsForStaff, type ScoreGeom
 import styles from "./score-sync.module.css";
 import YoutubeSearch from "./youtube-search";
 import PlaybackSpeed from "./playback-speed";
+import { isLegacyMaestro, readNotationGlyphs, readNotationPaths, readNotationMeasures } from "./notation";
+import { useScoreAudio } from "./use-score-audio";
+import { ScoreAudioTransport, ScoreAudioSettings } from "./score-audio-controls";
 import MeasureLoopControl from "./measure-loop";
 import { resolveMeasureLoop, type MeasureLoop } from "../../lib/score-loop";
 import NavigationEditor from "./navigation-editor";
@@ -741,6 +744,15 @@ export default function ScoreSyncPage() {
     void prepareCountIn();
     return stopCountIn;
   }, []);
+  const [mode, setMode] = useState<"youtube" | "score">("youtube");
+  const modeRef = useRef(mode); modeRef.current = mode;
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("score-sync:practice-mode");
+      if (saved === "youtube" || saved === "score") { setMode(saved); modeRef.current = saved; }
+    } catch { /* Practice remains available when browser storage is blocked. */ }
+  }, []);
+  const [notationPages, setNotationPages] = useState<Parameters<typeof readNotationMeasures>[]>([]);
   const [expanded, setExpanded] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [songs, setSongs] = useState<SavedSong[]>([]);
@@ -894,7 +906,38 @@ export default function ScoreSyncPage() {
     const scoreTime = Math.max(0, time - offset + .06);
     return Math.max(0, Math.min(playbackOrder.length - 1, Math.floor(scoreTime / measureDuration)));
   }, [beatsPerMeasure, bpm, offset, playbackOrder.length, time]);
-  const activeIndex = playbackStep >= 0 ? playbackOrder[playbackStep] ?? -1 : -1;
+  const scoreNotes = useMemo(() => {
+    let meter: string | undefined;
+    let previous: ReturnType<typeof readNotationMeasures> = [];
+    return notationPages.flatMap(([boxes, text, paths, width]) => {
+      try {
+        const bars=readNotationMeasures(boxes, text, paths, width, beatsPerMeasure, meter, previous);
+        previous=[...previous,...bars].slice(-2); meter=previous.at(-1)?.meter ?? meter;
+        return bars;
+      } catch { previous=[]; return boxes.map(() => ({ kind: "unknown" as const, beats: beatsPerMeasure, notes: [], issue: "음표나 쉼표를 정확히 읽지 못했어요." })); }
+    });
+  }, [notationPages, beatsPerMeasure]);
+  const scoreAudio = useScoreAudio(scoreNotes, playbackOrder, bpm, countInSeconds, mode === "score", setError);
+  const activeIndex = mode === "score" ? scoreAudio.measure : playbackStep >= 0 ? playbackOrder[playbackStep] ?? -1 : -1;
+  const switchMode = (next: "youtube" | "score") => {
+    try { window.localStorage.setItem("score-sync:practice-mode", next); }
+    catch { /* The mode can still be changed without saving the preference. */ }
+    if (next === mode) return;
+    const selected = activeIndex;
+    cancelCountdown(); desiredPlayingRef.current = false; scoreAudio.stop();
+    try { playerRef.current?.pauseVideo(); } catch { /* A disconnected video is already stopped. */ }
+    setPlaying(false); setError("");
+    if (next === "score") scoreAudio.select(selected, false);
+    else {
+      const target = offset + Math.max(0, playbackOrder.indexOf(selected)) * 60 / bpm * beatsPerMeasure;
+      setTime(target); lastSelectedTargetRef.current = target;
+      if (playerRef.current && playerReadyRef.current) {
+        try { keyboardSeekRef.current = { target, at: performance.now(), atEnd: false }; playerRef.current.seekTo(target, true); }
+        catch { keyboardSeekRef.current = null; }
+      }
+    }
+    setMode(next); modeRef.current = next;
+  };
   const loopMeasures = useMemo(() => new Set(measureLoop ? playbackOrder.slice(measureLoop.startStep, measureLoop.endStep + 1) : []), [measureLoop, playbackOrder]);
   useEffect(() => {
     const secondsPerMeasure = 60 / bpm * beatsPerMeasure;
@@ -905,7 +948,7 @@ export default function ScoreSyncPage() {
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      if (!playerRef.current || !playerReadyRef.current) return;
+      if (modeRef.current === "score" || !playerRef.current || !playerReadyRef.current) return;
       try {
         const now = performance.now();
         const next = playerRef.current.getCurrentTime();
@@ -1011,6 +1054,7 @@ export default function ScoreSyncPage() {
           },
           onStateChange: (event: { data: number }) => {
             if (disposed) return;
+            if (modeRef.current === "score") { if (event.data === 1) createdPlayer?.pauseVideo(); return; }
             setPlaying(event.data === 1);
             if (event.data === 1) {
               restarting = false;
@@ -1053,10 +1097,10 @@ export default function ScoreSyncPage() {
               }, 600);
               return;
             }
-            setError(event.data);
+            if (modeRef.current === "youtube") setError(event.data);
           },
           onAutoplayBlocked: () => {
-            if (disposed) return;
+            if (disposed || modeRef.current === "score") return;
             cancelCountdown();
             desiredPlayingRef.current = false;
             setPlaying(false);
@@ -1074,12 +1118,12 @@ export default function ScoreSyncPage() {
         script = document.createElement("script");
         script.src = "https://www.youtube.com/iframe_api";
         script.addEventListener("error", () => {
-          if (!disposed) setError("YouTube 연결 모듈을 불러오지 못했어요. 광고 차단 설정이나 네트워크를 확인해 주세요.");
+          if (!disposed && modeRef.current === "youtube") setError("YouTube 연결 모듈을 불러오지 못했어요. 광고 차단 설정이나 네트워크를 확인해 주세요.");
         }, { once: true });
         document.head.appendChild(script);
       }
       apiTimeout = window.setTimeout(() => {
-        if (!disposed && !window.YT?.Player) setError("YouTube 연결 시간이 초과됐어요. 광고 차단 설정이나 네트워크를 확인해 주세요.");
+        if (!disposed && modeRef.current === "youtube" && !window.YT?.Player) setError("YouTube 연결 시간이 초과됐어요. 광고 차단 설정이나 네트워크를 확인해 주세요.");
       }, 12000);
     }
     return () => {
@@ -1109,7 +1153,7 @@ export default function ScoreSyncPage() {
   const openPdfBlob = async (blob: Blob, nextFileName: string, shouldPersist: boolean, requestedVersion?: number, savedSong?: SavedSong) => {
     const loadVersion = requestedVersion ?? ++pdfLoadVersionRef.current;
     if (loadVersion !== pdfLoadVersionRef.current) return;
-    setLoading(true); setError(""); setPages([]); setMeasures([]); setNavigationEdits(null); setFileName(nextFileName);
+    setLoading(true); setError(""); setNotationPages([]); setPages([]); setMeasures([]); setNavigationEdits(null); setFileName(nextFileName);
     if (shouldPersist) {
       ++saveVersionRef.current;
       disconnectYoutube(false); currentSongRef.current = null;
@@ -1120,7 +1164,8 @@ export default function ScoreSyncPage() {
       const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
       pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
       const pdf = await pdfjs.getDocument({ data: await blob.arrayBuffer(), cMapUrl: "/cmaps/", cMapPacked: true }).promise;
-      const nextPages: string[] = []; const nextMeasures: MeasureBox[] = []; const scoreText: string[] = [];
+      const nextPages: string[] = []; const nextMeasures: MeasureBox[] = [];
+      const nextNotationPages: Parameters<typeof readNotationMeasures>[] = []; const scoreText: string[] = [];
       let tempoHeader: HTMLCanvasElement | undefined;
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
         const page = await pdf.getPage(pageNumber);
@@ -1147,9 +1192,15 @@ export default function ScoreSyncPage() {
         const canvas = document.createElement("canvas"); canvas.width = viewport.width; canvas.height = viewport.height;
         const context = canvas.getContext("2d"); if (!context) continue;
         const geometry = readScoreGeometry(operators, viewport.transform, pdfjs);
+        let notationPaths: ReturnType<typeof readNotationPaths> = [], musicText: ReturnType<typeof readNotationGlyphs> = [];
+        try {
+          notationPaths = readNotationPaths(operators, viewport.transform, pdfjs);
+          musicText = [...pageTextItems.filter(item => !isLegacyMaestro(item.fontFamily) && !/[\uE000-\uF8FF]/.test(item.text) && !/^[\d()\sxX<>]+$/.test(item.text)), ...readNotationGlyphs(operators, viewport.transform, pdfjs, Object.fromEntries(pageTextItems.map(item=>[item.fontName ?? "",item.fontFamily ?? ""])))];
+        } catch { /* Unreadable notation must not prevent viewing or YouTube practice. */ }
         await page.render({ canvas, canvasContext: context, viewport }).promise;
         const pageMeasures = findMeasures(canvas, pageNumber, pageTextItems, geometry);
         nextMeasures.push(...pageMeasures);
+        nextNotationPages.push([pageMeasures, musicText, notationPaths, canvas.width]);
         if (pageNumber === 1 && pageMeasures[0] && !detectTempo(scoreText.join(" "))) {
           const first = pageMeasures[0];
           const bottom = Math.min(canvas.height, Math.ceil(first.staffTop));
@@ -1174,7 +1225,7 @@ export default function ScoreSyncPage() {
       setBeatsPerMeasure(savedSong?.beatsPerMeasure ?? detectedBeats);
       setOffset(savedSong?.offset ?? 0);
       setCountInSeconds(countInSecondsOrDefault(savedSong?.countInSeconds));
-      setPages(nextPages); setMeasures(nextMeasures); setNavigationEdits(savedSong?.navigationEdits ?? null);
+      setPages(nextPages); setMeasures(nextMeasures); setNotationPages(nextNotationPages); setNavigationEdits(savedSong?.navigationEdits ?? null);
       if (!nextMeasures.length) setError("오선 5개를 정확히 확인할 수 없어요. 더 선명한 악보 PDF를 사용해 주세요.");
       if (shouldPersist) {
         currentSongRef.current = {
@@ -1226,7 +1277,7 @@ export default function ScoreSyncPage() {
         ++saveVersionRef.current;
         ++pdfLoadVersionRef.current;
         disconnectYoutube(false); currentSongRef.current = null;
-        setPages([]); setMeasures([]); setFileName(""); setSaveError(""); setLoading(false);
+        setPages([]); setMeasures([]); setNotationPages([]); setFileName(""); setSaveError(""); setLoading(false);
       }
     } catch { setError("곡을 삭제하지 못했어요. 잠시 후 다시 시도해 주세요."); }
     finally { setDeleting(false); }
@@ -1440,6 +1491,7 @@ export default function ScoreSyncPage() {
 
   useEffect(() => {
     const seekWithKeyboard = (event: KeyboardEvent) => {
+      if (modeRef.current === "score") return;
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
         || !["ArrowLeft", "ArrowRight", " "].includes(event.key)) return;
       if (event.target instanceof HTMLElement && (event.target.isContentEditable
@@ -1517,27 +1569,38 @@ export default function ScoreSyncPage() {
     {error && <p className={styles.error} role="alert">{typeof error === "number" ? youtubeErrorMessage(error, t) : t(error)}</p>}
     {!error && !loading && !restoring && (showTempoWarning || showNavigationWarning) && <p className={styles.warning} role="status">{showTempoWarning ? tempoWarning : t("반복 경로를 확정하지 못해 악보 순서대로 표시합니다.")}</p>}
     <section className={styles.scorePanel} aria-label={t("악보")} aria-keyshortcuts="ArrowLeft ArrowRight Space">
+      <div className={styles.scoreToolbar}><label className={styles.languageControl}><span className="sr-only">{t("언어")}</span><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><select data-analytics-change="score_language_change" value={language} disabled={loading || restoring || deleting || unsavedIds.size > 0} title={unsavedIds.size ? t("저장 후 언어를 바꿀 수 있어요.") : undefined} onChange={event => chooseLanguage(event.target.value as "ko" | "en")}><option value="ko" lang="ko">한국어</option><option value="en" lang="en">English</option></select></label></div>
       <div className={styles.pages}>
         {loading ? <div className={styles.empty} role="status"><span className={styles.spinner}/><h2>{t("악보에서 마디를 찾고 있어요")}</h2><p>{t("준비가 끝나면 원하는 마디부터 연습할 수 있어요.")}</p></div> : !pages.length ? <div className={styles.empty}>
           <span className={styles.eyebrow}>{t("악보와 음악, 한곳에서")}</span>
           <div className={styles.note} aria-hidden="true">♫</div>
-          <h1>{t("YouTube와 함께하는")}<br/>{t("PDF 악보 연습")}</h1>
-          <p>{t("PDF 악보의 마디를 음악에 맞춰 표시해요.")}<br/>{t("원하는 마디를 눌러 설정한 카운트 후 연습하세요.")}</p>
+          <h1>{t(mode === "score" ? "악보를 소리로 듣는" : "YouTube와 함께하는")}<br/>{t("PDF 악보 연습")}</h1>
+          <p>{t(mode === "score" ? "악보의 음표와 쉼표를 읽어 소리로 들려줘요." : "PDF 악보의 마디를 음악에 맞춰 표시해요.")}<br/>{t("원하는 마디를 눌러 설정한 카운트 후 연습하세요.")}</p>
           <button data-analytics-click="score_pdf_open_click" className={styles.primaryButton} onClick={openFile} disabled={restoring || deleting}>{t("＋ 악보 PDF 열기")}</button>
           {songs.length > 0 && <button data-analytics-click="score_library_toggle_click" className={styles.textButton} onClick={() => { setExpanded(true); setLibraryOpen(true); }}>{t("악보 목록에서 선택하기 · {count}곡", { count: songs.length })}</button>}
-          <div className={styles.steps}><span><b>1</b> {t("악보 열기")}</span><span><b>2</b> {t("YouTube 연결")}</span><span><b>3</b> {t("원하는 마디부터")}</span></div>
+          <div className={styles.steps}><span><b>1</b> {t("악보 열기")}</span><span><b>2</b> {t(mode === "score" ? "악보 재생" : "YouTube 연결")}</span><span><b>3</b> {t("원하는 마디부터")}</span></div>
           <Link className={styles.readerLink} href={`/${language}`}>{t("입으로 넘기는 PDF 악보 보기 →")}</Link>
           {restoring && <span role="status">{t("보관함을 열고 있어요")}</span>}
-        </div> : pages.map((src, pageIndex) => <div className={styles.page} key={src}><img src={src} alt={t("악보 {page}페이지", { page: pageIndex + 1 })}/>{measures.map((box, index) => box.page === pageIndex + 1 && <button data-analytics-click="score_measure_click" key={box.id} data-current={index === activeIndex ? "true" : undefined} onClick={() => jumpToMeasure(index)} data-loop={loopMeasures.has(index) ? "true" : undefined} className={`${styles.system} ${index === activeIndex ? styles.active : ""}`} style={{ top: `${box.top}%`, left: `${box.left}%`, width: `${box.width}%`, height: `${box.height}%` }} aria-label={t("{number}번 마디로 이동", { number: index + 1 })}><span aria-hidden="true">{index + 1}</span>{countInSeconds > 0 && countdown !== null && countdownMeasure === index ? <b className={styles.measureCountdown} role="timer" aria-live="assertive" aria-label={countdown === 0 ? t("재생 위치 확인 중") : undefined}>{countdown === 0 ? "…" : countInSeconds + 1 - countdown}</b> : null}</button>)}</div>)}
+        </div> : pages.map((src, pageIndex) => <div className={styles.page} key={src}><img src={src} alt={t("악보 {page}페이지", { page: pageIndex + 1 })}/>{measures.map((box, index) => box.page === pageIndex + 1 && <button data-analytics-click="score_measure_click" key={box.id} data-current={index === activeIndex ? "true" : undefined} onClick={() => mode === "score" ? scoreAudio.select(index) : jumpToMeasure(index)} data-unreadable={mode === "score" && scoreAudio.measures[index]?.issue ? "true" : undefined} data-loop={(mode === "score" ? scoreAudio.loopMeasures.has(index) : loopMeasures.has(index)) ? "true" : undefined} className={`${styles.system} ${index === activeIndex ? styles.active : ""}`} style={{ top: `${box.top}%`, left: `${box.left}%`, width: `${box.width}%`, height: `${box.height}%` }} aria-label={t("{number}번 마디로 이동", { number: index + 1 })}><span aria-hidden="true">{index + 1}{mode === "score" && scoreAudio.measures[index]?.issue ? " !" : ""}</span>{mode === "score" && index === activeIndex && scoreAudio.playing && <i className={styles.noteCursor} style={{left:`${Math.min(99, Math.max(0, (scoreAudio.note?.x ?? 0)*100))}%`}}/>}{mode === "score" && scoreAudio.countdown !== null && activeIndex === index ? <b className={styles.measureCountdown} role="timer" aria-live="assertive">{scoreAudio.countdown}</b> : null}{mode === "youtube" && countInSeconds > 0 && countdown !== null && countdownMeasure === index ? <b className={styles.measureCountdown} role="timer" aria-live="assertive" aria-label={countdown === 0 ? t("재생 위치 확인 중") : undefined}>{countdown === 0 ? "…" : countInSeconds + 1 - countdown}</b> : null}</button>)}</div>)}
       </div>
     </section>
     <footer className={styles.dock} aria-label={t("연습 메뉴")}>
+      <div className={styles.dockHeader}>
+      <button data-analytics-click="score_library_toggle_click" className={styles.libraryButton} aria-expanded={expanded && libraryOpen} aria-controls="score-library" onClick={() => { setExpanded(!(expanded && libraryOpen)); setLibraryOpen(true); }}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".8"/><circle cx="4" cy="12" r=".8"/><circle cx="4" cy="18" r=".8"/></svg><span>{t("악보 목록")}</span>
+      </button>
+      <div className={styles.modeSwitch} role="group" aria-label={t("연습 모드")}>
+        <button data-analytics-click="score_youtube_mode_click" aria-label={t("음악과 악보 싱크")} aria-pressed={mode === "youtube"} onClick={() => switchMode("youtube")}>{t("악보 싱크")}</button>
+        <button data-analytics-click="score_audio_mode_click" aria-pressed={mode === "score"} onClick={() => switchMode("score")}>{t("악보 재생")}</button>
+      </div>
       <button data-analytics-click="score_menu_toggle_click" className={styles.grip} title={t(expanded ? "메뉴 접기" : "메뉴 펼치기")} aria-label={t(expanded ? "메뉴 접기" : "메뉴 펼치기")} aria-expanded={expanded} aria-controls="practice-menu"
         onPointerDown={event => { dragStartRef.current = event.clientY; draggedRef.current = false; event.currentTarget.setPointerCapture(event.pointerId); }}
-        onPointerUp={event => { if (dragStartRef.current !== null && Math.abs(event.clientY - dragStartRef.current) > 24) { setExpanded(event.clientY < dragStartRef.current); draggedRef.current = true; } dragStartRef.current = null; }}
+        onPointerUp={event => { if (dragStartRef.current !== null && Math.abs(event.clientY - dragStartRef.current) > 24) { if(event.clientY < dragStartRef.current)setLibraryOpen(false); setExpanded(event.clientY < dragStartRef.current); draggedRef.current = true; } dragStartRef.current = null; }}
         onPointerCancel={() => { dragStartRef.current = null; }}
-        onClick={event => { if (!draggedRef.current || event.detail === 0) setExpanded(value => !value); draggedRef.current = false; }}><span><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="m6 15 6-6 6 6"/></svg></span></button>
-      <div className={styles.transport}>
+        onClick={event => { if (!draggedRef.current || event.detail === 0) { if(!expanded)setLibraryOpen(false); setExpanded(!expanded); } draggedRef.current = false; }}><span><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="m6 15 6-6 6 6"/></svg></span></button>
+      </div>
+      {mode === "score" && <ScoreAudioTransport audio={scoreAudio} measures={scoreAudio.measures} title={title} busy={loading || restoring || deleting} onOpen={() => setExpanded(false)}/>}
+      {mode === "youtube" && <div className={styles.transport}>
         <button data-analytics-click={countdown !== null ? "score_countdown_cancel_click" : playing ? "score_pause_click" : "score_play_click"} className={styles.playButton} onClick={togglePlayback} disabled={!readyToPlay || loading || restoring || deleting} aria-label={t(playing ? "일시 정지" : "재생")}>
           <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false">{playing ? <><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></> : <path d="M8 5v14l11-7z"/>}</svg>
         </button>
@@ -1550,13 +1613,12 @@ export default function ScoreSyncPage() {
           <MeasureLoopControl loop={measureLoop} count={measures.length} current={activeIndex + 1} disabled={!readyToPlay || !measures.length || loading || restoring || deleting} onOpen={() => setExpanded(false)} onApply={applyMeasureLoop} onClear={clearMeasureLoop}/>
           <PlaybackSpeed rate={playbackRate} minimum={minimumPlaybackRate} disabled={!readyToPlay || loading || restoring || deleting || countdown !== null || minimumPlaybackRate >= 1} onOpen={() => setExpanded(false)} onChange={changePlaybackRate}/>
         </div>
-      </div>
-      <div className={styles.progress} aria-hidden="true"><span style={{ width: `${Math.min(100, time / duration * 100)}%` }}/></div>
+      </div>}
+      <div className={styles.progress} aria-hidden="true"><span style={{ width: `${Math.min(100, mode === "score" ? scoreAudio.beat / Math.max(1,scoreAudio.totalBeats) * 100 : time / duration * 100)}%` }}/></div>
       <div id="practice-menu" className={styles.drawerBody} hidden={!expanded}>
-        <div className={styles.menuTools}><label className={styles.countInSetting}>{t("시작 전 카운트")}<select data-analytics-change="score_count_in_change" value={countInSeconds} disabled={!pages.length || loading || restoring || deleting || countdown !== null} onChange={event => { const value = countInSecondsOrDefault(Number(event.target.value)); setCountInSeconds(value); storeMetadata({ countInSeconds: value }); }}>{[0, 1, 2, 3, 4].map(seconds => <option key={seconds} value={seconds}>{seconds === 0 ? t("0초 (카운트 없음)") : t("{seconds}초", { seconds })}</option>)}</select></label><label>{t("언어")}<select data-analytics-change="score_language_change" value={language} disabled={loading || restoring || deleting || unsavedIds.size > 0} title={unsavedIds.size ? t("저장 후 언어를 바꿀 수 있어요.") : undefined} onChange={event => chooseLanguage(event.target.value as "ko" | "en")}><option value="ko" lang="ko">한국어</option><option value="en" lang="en">English</option></select></label></div>
-        <div className={styles.menuHeading}><button data-analytics-click="score_library_toggle_click" className={styles.secondaryButton} aria-pressed={libraryOpen} onClick={() => setLibraryOpen(value => !value)}>{t("악보 목록")}</button><button data-analytics-click="score_pdf_open_click" className={styles.primaryButton} onClick={openFile} disabled={loading || restoring || deleting}>{t("＋ 새 악보 추가")}</button></div>
+        <div className={styles.menuHeading}><h2>{t(libraryOpen ? "악보 목록" : "현재 곡 설정")}</h2><button data-analytics-click="score_pdf_open_click" className={styles.primaryButton} onClick={openFile} disabled={loading || restoring || deleting}>{t("＋ 새 악보 추가")}</button></div>
         {saveError && <div className={styles.saveError} role="alert"><span>{t(saveError)}</span>{currentSongRef.current && <button data-analytics-click="score_save_retry_click" onClick={() => storeMetadata({})}>{t("다시 저장")}</button>}</div>}
-        <section hidden={!libraryOpen} aria-label={t("악보 목록")}>
+        <section id="score-library" hidden={!libraryOpen} aria-label={t("악보 목록")}>
           {!songs.length ? <p className={styles.libraryEmpty}>{t("아직 저장한 곡이 없어요. 첫 악보를 추가해 보세요.")}</p> : <ul className={styles.songList}>{songs.map(song => <li key={song.id} className={song.id === currentSongRef.current?.id ? styles.selectedSong : ""}>
             <button data-analytics-click="score_library_select_click" className={styles.songSelect} disabled={loading || restoring || deleting} onClick={() => void selectSong(song)} aria-current={song.id === currentSongRef.current?.id ? "true" : undefined}><span className={styles.songIcon} aria-hidden="true">♫</span><span><strong>{song.fileName.replace(/\.pdf$/i, "")}</strong><small>{unsavedIds.has(song.id) ? `${t("저장 필요")} · ` : ""}{t(song.youtubeUrl ? "YouTube 연결됨" : "YouTube 미연결")} · {song.bpm} BPM{song.id === currentSongRef.current?.id ? ` · ${t("현재 곡")}` : ""}</small></span></button>
             <button data-analytics-click="score_library_delete_click" className={styles.deleteButton} onClick={() => void removeSong(song)} disabled={loading || restoring || deleting} aria-label={t("{name} 삭제", { name: song.fileName })}>{t("삭제")}</button>
@@ -1564,17 +1626,18 @@ export default function ScoreSyncPage() {
           <p className={styles.storageNote}>{t("이 브라우저에 저장됩니다. 브라우저 데이터를 지우면 보관함도 삭제돼요.")}</p>
         </section>
         <section hidden={libraryOpen} aria-label={t("현재 곡 설정")}>
-          <div className={styles.setupGrid}>
-            <div className={styles.connection}><YoutubeSearch value={url} disabled={!pages.length || loading || restoring || deleting} isLink={!!getVideoId(url)} onChange={updateYoutubeUrl} onConnect={attachYoutube}/>
+          <div className={`${styles.setupGrid} ${mode === "score" ? styles.audioGrid : ""}`}>
+            <div className={styles.connection}>{mode === "score" && <ScoreAudioSettings audio={scoreAudio} measures={scoreAudio.measures}/>}<div hidden={mode === "score"}><YoutubeSearch value={url} disabled={!pages.length || loading || restoring || deleting} isLink={!!getVideoId(url)} onChange={updateYoutubeUrl} onConnect={attachYoutube}/>
               {readyToPlay && <p className={styles.readyHint}>{t("● 연결됐어요. 재생 버튼을 누르거나 악보의 마디를 눌러보세요.")}</p>}
-              <details className={styles.syncSettings} open><summary data-analytics-click="score_sync_toggle_click">{t("싱크 조절")} <span>{t("BPM · 박자 · 시작 시간")}</span></summary><fieldset disabled={!pages.length || loading || restoring || deleting}>
-                <div className={styles.settingsRow}><label>{t(tempoDetected ? "감지한 BPM" : "BPM")}<input data-analytics-change="score_bpm_change" aria-describedby={bpmNeedsInput ? "bpm-guidance" : undefined} type="number" inputMode="decimal" min="30" max="300" step="any" value={bpmInput ?? bpm} onChange={event => setBpmInput(event.target.value)} onBlur={event => { const value = event.currentTarget.value; setBpmInput(null); if (value.trim()) updateBpm(Number(value)); }} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}/></label><label>{t("한 마디 박자")}<select data-analytics-change="score_beats_change" value={beatsPerMeasure} onChange={event => updateBeatsPerMeasure(Number(event.target.value))}>{[2,3,4,5,6,7,8,9,10,11,12].map(beats => <option key={beats} value={beats}>{t("{beats}박", { beats })}</option>)}</select></label>
-                <label>{t("첫 마디 시작 (초)")}<input data-analytics-change="score_offset_change" aria-label={t("악보 첫 마디 시작 시간 (초)")} type="number" inputMode="decimal" min="0" step="0.1" value={offset} onFocus={event => event.currentTarget.select()} onChange={event => { const value = Number(event.target.value); if (!Number.isFinite(value) || value < 0) return; setOffset(value); storeMetadata({ offset: value }); }}/></label></div>
-                <p id="bpm-guidance">{bpmNeedsInput ? tempoWarning : t("음원과 악보가 어긋날 때만 조절하세요. 설정은 이 곡에 자동 저장됩니다.")}</p>
+              </div><details className={styles.syncSettings} open><summary data-analytics-click="score_sync_toggle_click">{t(mode === "score" ? "연주 설정" : "싱크 조절")} <span>{t(mode === "score" ? "BPM · 박자" : "BPM · 박자 · 시작 시간")}</span></summary><fieldset disabled={!pages.length || loading || restoring || deleting}>
+                <div className={styles.settingsRow}><label>{t(tempoDetected ? "감지한 BPM" : "BPM")}<input data-analytics-change="score_bpm_change" aria-describedby={bpmNeedsInput ? "bpm-guidance" : undefined} type="number" inputMode="decimal" min="30" max="300" step="any" value={bpmInput ?? bpm} onChange={event => setBpmInput(event.target.value)} onBlur={event => { const value = event.currentTarget.value; setBpmInput(null); if (value.trim()) updateBpm(Number(value)); }} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}/></label><label>{t(mode === "score" && scoreAudio.measures[scoreAudio.measure]?.meter ? "악보 박자" : "한 마디 박자")}{mode === "score" && scoreAudio.measures[scoreAudio.measure]?.meter ? <input readOnly value={scoreAudio.measures[scoreAudio.measure].meter}/> : <select data-analytics-change="score_beats_change" value={beatsPerMeasure} onChange={event => updateBeatsPerMeasure(Number(event.target.value))}>{[2,3,4,5,6,7,8,9,10,11,12].map(beats => <option key={beats} value={beats}>{t("{beats}박", { beats })}</option>)}</select>}</label>
+                <label hidden={mode === "score"}>{t("첫 마디 시작 (초)")}<input data-analytics-change="score_offset_change" aria-label={t("악보 첫 마디 시작 시간 (초)")} type="number" inputMode="decimal" min="0" step="0.1" value={offset} onFocus={event => event.currentTarget.select()} onChange={event => { const value = Number(event.target.value); if (!Number.isFinite(value) || value < 0) return; setOffset(value); storeMetadata({ offset: value }); }}/></label></div>
+                <label className={styles.countInSetting}>{t("시작 전 카운트")}<select data-analytics-change="score_count_in_change" value={countInSeconds} disabled={!pages.length || loading || restoring || deleting || countdown !== null || scoreAudio.countdown !== null} onChange={event => { const value = countInSecondsOrDefault(Number(event.target.value)); setCountInSeconds(value); storeMetadata({ countInSeconds: value }); }}>{[0, 1, 2, 3, 4].map(seconds => <option key={seconds} value={seconds}>{seconds === 0 ? t("0초 (카운트 없음)") : t("{seconds}초", { seconds })}</option>)}</select></label>
+                <p id="bpm-guidance">{bpmNeedsInput ? tempoWarning : t(mode === "score" ? "BPM을 낮추면 천천히 들을 수 있어요. 설정은 이 곡에 자동 저장됩니다." : "음원과 악보가 어긋날 때만 조절하세요. 설정은 이 곡에 자동 저장됩니다.")}</p>
               </fieldset></details>
               {measures.length > 0 && <NavigationEditor key={currentSongRef.current?.id} measures={measures} saved={navigationEdits} disabled={loading || restoring || deleting} onSave={saveNavigationEdits}/>}
             </div>
-            <div className={styles.videoArea}><div className={styles.miniPlayer} hidden={!videoId}><div ref={playerHostRef}/></div>{!videoId && <div className={styles.videoPlaceholder}><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z"/></svg><p>{t("연결한 영상이 여기에 표시됩니다")}</p></div>}</div>
+            <div className={styles.videoArea} hidden={mode === "score"}><div className={styles.miniPlayer} hidden={!videoId}><div ref={playerHostRef}/></div>{!videoId && <div className={styles.videoPlaceholder}><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z"/></svg><p>{t("연결한 영상이 여기에 표시됩니다")}</p></div>}</div>
           </div>
         </section>
       </div>

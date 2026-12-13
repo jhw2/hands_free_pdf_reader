@@ -24,7 +24,7 @@ function session({ order = [0,1,2,3,4], bpm = 120, beats = 4, offset = 3, durati
     playVideo: () => commands.push('play'), pauseVideo: () => { state = 2; commands.push('pause'); } };
   const env = { resolveMeasureLoop, playbackOrder: order, bpm, beatsPerMeasure: beats, offset, url: 'abcdefghijk', videoId: 'abcdefghijk', getVideoId: value => value,
     playerRef: { current: player }, playerReadyRef: { current: true }, desiredPlayingRef: { current: true }, countdownTimerRef: { current: null }, keyboardSeekRef: { current: null },
-    measureLoopRef: { current: null }, repeatAllRef: { current: true }, lastSelectedTargetRef: { current: 0 }, lastProgressRef: { current: { time: 0, changedAt: 0 } },
+    modeRef: { current: "youtube" }, measureLoopRef: { current: null }, repeatAllRef: { current: true }, lastSelectedTargetRef: { current: 0 }, lastProgressRef: { current: { time: 0, changedAt: 0 } },
     lastRecoveryRef: { current: 0 }, pollFailuresRef: { current: 0 }, performance: { now: () => now },
     disposed: false, createdPlayer: player, readPlaybackRates() {}, setRepeatAll() {}, setPlaying() {}, setDuration() {},
     setMeasureLoop: value => { loop = value; }, setError: value => errors.push(value), setTime: value => times.push(value), jumpToMeasure: (...args) => selected.push(args) };

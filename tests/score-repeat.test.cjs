@@ -19,7 +19,7 @@ visit(source);
 function session({ repeat = true, desired = true, countdown = null, ready = true, disposed = false, fails = false } = {}) {
   const commands = [], times = [], errors = [];
   const env = {
-    disposed, clearMeasureLoop() {}, restartMeasureLoop: () => false, keyboardSeekRef: { current: null }, repeatAllRef: { current: repeat }, desiredPlayingRef: { current: desired }, countdownTimerRef: { current: countdown }, playerReadyRef: { current: ready },
+    modeRef: { current: "youtube" }, disposed, clearMeasureLoop() {}, restartMeasureLoop: () => false, keyboardSeekRef: { current: null }, repeatAllRef: { current: repeat }, desiredPlayingRef: { current: desired }, countdownTimerRef: { current: countdown }, playerReadyRef: { current: ready },
     lastSelectedTargetRef: { current: 80 }, lastProgressRef: { current: { time: 180, changedAt: 0 } },
     performance: { now: () => 2000 }, readPlaybackRates() {}, setPlaying() {}, setRepeatAll() {}, setTime: time => times.push(time), setError: message => errors.push(message),
     createdPlayer: { seekTo: (time, ahead) => { if (fails) throw Error('disconnected'); commands.push(['seek', time, ahead]); }, playVideo: () => commands.push('play') },

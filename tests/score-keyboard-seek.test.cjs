@@ -25,7 +25,7 @@ function session({ position = 20, duration = 100, playing = true, ready = true, 
     seekTo: (target, ahead) => { if (fail) throw Error('player lost'); commands.push(['seek', target, ahead]); },
     playVideo: () => { state = 1; commands.push('play'); }, pauseVideo: () => { state = 2; commands.push('pause'); }, unMute: () => commands.push('unmute') };
   const env = { HTMLElement, videoId: 'abcdefghijk', url, getVideoId: value => value, playerRef: { current: player }, playerReadyRef: { current: ready },
-    measureLoopRef: { current: null }, clearMeasureLoop() { env.measureLoopRef.current = null; }, restartMeasureLoop: () => false, keyboardSeekRef: { current: null }, countdownTimerRef: { current: counting ? 42 : null }, lastSelectedTargetRef: { current: counting ? 60 : 0 },
+    modeRef: { current: "youtube" }, measureLoopRef: { current: null }, clearMeasureLoop() { env.measureLoopRef.current = null; }, restartMeasureLoop: () => false, keyboardSeekRef: { current: null }, countdownTimerRef: { current: counting ? 42 : null }, lastSelectedTargetRef: { current: counting ? 60 : 0 },
     desiredPlayingRef: { current: playing && !counting }, lastProgressRef: { current: { time: position, changedAt: 0 } }, lastRecoveryRef: { current: 0 }, pollFailuresRef: { current: 0 },
     performance: { now: () => now }, stopCountIn: () => commands.push('stop-count'), window: { clearInterval: id => cleared.push(id) },
     setExpanded() {}, setCountdown() {}, setCountdownMeasure() {}, setPlaying() {}, setDuration() {}, setTime: value => displayed.push(value), setError: value => { if (value) errors.push(value); } };
