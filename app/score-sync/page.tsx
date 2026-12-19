@@ -763,6 +763,16 @@ export default function ScoreSyncPage() {
   const pendingSavesRef = useRef(new Map<string, number>());
   const currentSongRef = useRef<SavedSong | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const libraryButtonRef = useRef<HTMLButtonElement>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuHeadingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (expanded) menuRef.current?.scrollTo({ top: 0 });
+  }, [expanded, libraryOpen, mode]);
+  useEffect(() => {
+    if (expanded) menuHeadingRef.current?.focus({ preventScroll: true });
+  }, [expanded, libraryOpen]);
   const dragStartRef = useRef<number | null>(null);
   const draggedRef = useRef(false);
   const saveVersionRef = useRef(0);
@@ -1056,6 +1066,10 @@ export default function ScoreSyncPage() {
             if (disposed) return;
             if (modeRef.current === "score") { if (event.data === 1) createdPlayer?.pauseVideo(); return; }
             setPlaying(event.data === 1);
+            // Respect the embedded player's controls without treating a seek or count-in as a user pause.
+            if (countdownTimerRef.current === null && !keyboardSeekRef.current && (event.data === 1 || event.data === 2)) {
+              desiredPlayingRef.current = event.data === 1;
+            }
             if (event.data === 1) {
               restarting = false;
               if (createdPlayer) readPlaybackRates(createdPlayer);
@@ -1158,7 +1172,7 @@ export default function ScoreSyncPage() {
       ++saveVersionRef.current;
       disconnectYoutube(false); currentSongRef.current = null;
       setBpm(120); setBpmInput(null); setBeatsPerMeasure(4); setTempoDetected(false);
-      setExpanded(true); setLibraryOpen(false); setSaveError("");
+      setExpanded(modeRef.current === "youtube"); setLibraryOpen(false); setSaveError("");
     }
     try {
       const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -1256,7 +1270,7 @@ export default function ScoreSyncPage() {
     ++saveVersionRef.current;
     disconnectYoutube(false);
     currentSongRef.current = song;
-    setLibraryOpen(false); setExpanded(!song.youtubeUrl || unsavedIds.has(song.id));
+    setLibraryOpen(false); setExpanded((modeRef.current === "youtube" && !song.youtubeUrl) || unsavedIds.has(song.id));
     setSaveError(unsavedIds.has(song.id) ? "이 곡에는 아직 저장되지 않은 변경사항이 있어요. 다시 저장해 주세요." : "");
     const version = ++pdfLoadVersionRef.current;
     void activateSong(song.id).catch(() => {
@@ -1562,61 +1576,52 @@ export default function ScoreSyncPage() {
   const title = fileName.replace(/\.pdf$/i, "");
   const tempoWarning = t("악보에서 BPM을 찾지 못했어요. 현재 {bpm}은 기본값입니다. 정확한 BPM을 입력해야 음악과 악보의 싱크가 맞아요.", { bpm });
   const readyToPlay = playerReady && getVideoId(url) === videoId;
+  const showVideo = mode === "youtube" && !!videoId;
   const openFile = () => fileInputRef.current?.click();
 
-  return <main className={styles.shell}>
+  const closeMenu = () => {
+    setExpanded(false);
+    (libraryOpen ? libraryButtonRef : settingsButtonRef).current?.focus({ preventScroll: true });
+  };
+
+  return <main className={styles.shell} data-video={showVideo || undefined} onKeyDown={event => { if (event.key === "Escape" && expanded && !event.defaultPrevented) { event.preventDefault(); closeMenu(); } }}>
     <input data-analytics-change="score_pdf_select" ref={fileInputRef} type="file" accept="application/pdf" onChange={loadPdf} hidden disabled={loading || restoring || deleting} aria-label={t("악보 PDF 선택")}/>
+    <header className={styles.scoreToolbar}>
+      <button data-analytics-click="score_library_toggle_click" ref={libraryButtonRef} className={styles.libraryButton} aria-label={t("악보 목록")} title={t("악보 목록")} aria-expanded={expanded && libraryOpen} aria-controls="score-library" onClick={() => { setExpanded(!(expanded && libraryOpen)); setLibraryOpen(true); }}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".8"/><circle cx="4" cy="12" r=".8"/><circle cx="4" cy="18" r=".8"/></svg><span>{t("악보 목록")}</span>
+      </button>
+      <strong className={styles.scoreTitle} title={title}>{title || "MusicUp"}</strong>
+      <div className={styles.modeSwitch} role="group" aria-label={t("연습 모드")}>
+        <button data-analytics-click="score_youtube_mode_click" aria-label={t("음악과 악보 싱크")} aria-pressed={mode === "youtube"} onClick={() => switchMode("youtube")}><span className={styles.fullMode}>{t("악보 싱크")}</span><span className={styles.shortMode}>{t("싱크")}</span></button>
+        <button data-analytics-click="score_audio_mode_click" aria-label={t("악보 재생")} aria-pressed={mode === "score"} onClick={() => switchMode("score")}><span className={styles.fullMode}>{t("악보 재생")}</span><span className={styles.shortMode}>{t("재생")}</span></button>
+      </div>
+      <label className={styles.languageControl}><span className="sr-only">{t("언어")}</span><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><select data-analytics-change="score_language_change" value={language} disabled={loading || restoring || deleting || unsavedIds.size > 0} title={unsavedIds.size ? t("저장 후 언어를 바꿀 수 있어요.") : undefined} onChange={event => chooseLanguage(event.target.value as "ko" | "en")}><option value="ko" lang="ko">한국어</option><option value="en" lang="en">English</option></select></label>
+    </header>
     {error && <p className={styles.error} role="alert">{typeof error === "number" ? youtubeErrorMessage(error, t) : t(error)}</p>}
     {!error && !loading && !restoring && (showTempoWarning || showNavigationWarning) && <p className={styles.warning} role="status">{showTempoWarning ? tempoWarning : t("반복 경로를 확정하지 못해 악보 순서대로 표시합니다.")}</p>}
     <section className={styles.scorePanel} aria-label={t("악보")} aria-keyshortcuts="ArrowLeft ArrowRight Space">
-      <div className={styles.scoreToolbar}><label className={styles.languageControl}><span className="sr-only">{t("언어")}</span><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><select data-analytics-change="score_language_change" value={language} disabled={loading || restoring || deleting || unsavedIds.size > 0} title={unsavedIds.size ? t("저장 후 언어를 바꿀 수 있어요.") : undefined} onChange={event => chooseLanguage(event.target.value as "ko" | "en")}><option value="ko" lang="ko">한국어</option><option value="en" lang="en">English</option></select></label></div>
       <div className={styles.pages}>
         {loading ? <div className={styles.empty} role="status"><span className={styles.spinner}/><h2>{t("악보에서 마디를 찾고 있어요")}</h2><p>{t("준비가 끝나면 원하는 마디부터 연습할 수 있어요.")}</p></div> : !pages.length ? <div className={styles.empty}>
-          <span className={styles.eyebrow}>{t("악보와 음악, 한곳에서")}</span>
           <div className={styles.note} aria-hidden="true">♫</div>
           <h1>{t(mode === "score" ? "악보를 소리로 듣는" : "YouTube와 함께하는")}<br/>{t("PDF 악보 연습")}</h1>
           <p>{t(mode === "score" ? "악보의 음표와 쉼표를 읽어 소리로 들려줘요." : "PDF 악보의 마디를 음악에 맞춰 표시해요.")}<br/>{t("원하는 마디를 눌러 설정한 카운트 후 연습하세요.")}</p>
           <button data-analytics-click="score_pdf_open_click" className={styles.primaryButton} onClick={openFile} disabled={restoring || deleting}>{t("＋ 악보 PDF 열기")}</button>
           {songs.length > 0 && <button data-analytics-click="score_library_toggle_click" className={styles.textButton} onClick={() => { setExpanded(true); setLibraryOpen(true); }}>{t("악보 목록에서 선택하기 · {count}곡", { count: songs.length })}</button>}
-          <div className={styles.steps}><span><b>1</b> {t("악보 열기")}</span><span><b>2</b> {t(mode === "score" ? "악보 재생" : "YouTube 연결")}</span><span><b>3</b> {t("원하는 마디부터")}</span></div>
           <Link className={styles.readerLink} href={`/${language}`}>{t("입으로 넘기는 PDF 악보 보기 →")}</Link>
           {restoring && <span role="status">{t("보관함을 열고 있어요")}</span>}
         </div> : pages.map((src, pageIndex) => <div className={styles.page} key={src}><img src={src} alt={t("악보 {page}페이지", { page: pageIndex + 1 })}/>{measures.map((box, index) => box.page === pageIndex + 1 && <button data-analytics-click="score_measure_click" key={box.id} data-current={index === activeIndex ? "true" : undefined} onClick={() => mode === "score" ? scoreAudio.select(index) : jumpToMeasure(index)} data-unreadable={mode === "score" && scoreAudio.measures[index]?.issue ? "true" : undefined} data-loop={(mode === "score" ? scoreAudio.loopMeasures.has(index) : loopMeasures.has(index)) ? "true" : undefined} className={`${styles.system} ${index === activeIndex ? styles.active : ""}`} style={{ top: `${box.top}%`, left: `${box.left}%`, width: `${box.width}%`, height: `${box.height}%` }} aria-label={t("{number}번 마디로 이동", { number: index + 1 })}><span aria-hidden="true">{index + 1}{mode === "score" && scoreAudio.measures[index]?.issue ? " !" : ""}</span>{mode === "score" && index === activeIndex && scoreAudio.playing && <i className={styles.noteCursor} style={{left:`${Math.min(99, Math.max(0, (scoreAudio.note?.x ?? 0)*100))}%`}}/>}{mode === "score" && scoreAudio.countdown !== null && activeIndex === index ? <b className={styles.measureCountdown} role="timer" aria-live="assertive">{scoreAudio.countdown}</b> : null}{mode === "youtube" && countInSeconds > 0 && countdown !== null && countdownMeasure === index ? <b className={styles.measureCountdown} role="timer" aria-live="assertive" aria-label={countdown === 0 ? t("재생 위치 확인 중") : undefined}>{countdown === 0 ? "…" : countInSeconds + 1 - countdown}</b> : null}</button>)}</div>)}
       </div>
     </section>
-    <footer className={styles.dock} aria-label={t("연습 메뉴")}>
-      <div className={styles.dockHeader}>
-      <button data-analytics-click="score_library_toggle_click" className={styles.libraryButton} aria-expanded={expanded && libraryOpen} aria-controls="score-library" onClick={() => { setExpanded(!(expanded && libraryOpen)); setLibraryOpen(true); }}>
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".8"/><circle cx="4" cy="12" r=".8"/><circle cx="4" cy="18" r=".8"/></svg><span>{t("악보 목록")}</span>
-      </button>
-      <div className={styles.modeSwitch} role="group" aria-label={t("연습 모드")}>
-        <button data-analytics-click="score_youtube_mode_click" aria-label={t("음악과 악보 싱크")} aria-pressed={mode === "youtube"} onClick={() => switchMode("youtube")}>{t("악보 싱크")}</button>
-        <button data-analytics-click="score_audio_mode_click" aria-pressed={mode === "score"} onClick={() => switchMode("score")}>{t("악보 재생")}</button>
-      </div>
-      <button data-analytics-click="score_menu_toggle_click" className={styles.grip} title={t(expanded ? "메뉴 접기" : "메뉴 펼치기")} aria-label={t(expanded ? "메뉴 접기" : "메뉴 펼치기")} aria-expanded={expanded} aria-controls="practice-menu"
+    <footer className={styles.dock} hidden={!pages.length && !expanded} aria-label={t("연습 메뉴")}>
+      <div className={styles.gripRow} hidden={!pages.length}>
+      <button data-analytics-click="score_menu_toggle_click" ref={settingsButtonRef} className={styles.grip} aria-label={t(expanded ? "메뉴 접기" : "메뉴 펼치기")} aria-expanded={expanded} aria-controls="practice-menu"
         onPointerDown={event => { dragStartRef.current = event.clientY; draggedRef.current = false; event.currentTarget.setPointerCapture(event.pointerId); }}
         onPointerUp={event => { if (dragStartRef.current !== null && Math.abs(event.clientY - dragStartRef.current) > 24) { if(event.clientY < dragStartRef.current)setLibraryOpen(false); setExpanded(event.clientY < dragStartRef.current); draggedRef.current = true; } dragStartRef.current = null; }}
         onPointerCancel={() => { dragStartRef.current = null; }}
-        onClick={event => { if (!draggedRef.current || event.detail === 0) { if(!expanded)setLibraryOpen(false); setExpanded(!expanded); } draggedRef.current = false; }}><span><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="m6 15 6-6 6 6"/></svg></span></button>
+        onClick={event => { if (!draggedRef.current || event.detail === 0) { if (!expanded) setLibraryOpen(false); setExpanded(!expanded); } draggedRef.current = false; }}><span><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="m6 15 6-6 6 6"/></svg></span></button>
       </div>
-      {mode === "score" && <ScoreAudioTransport audio={scoreAudio} measures={scoreAudio.measures} title={title} busy={loading || restoring || deleting} onOpen={() => setExpanded(false)}/>}
-      {mode === "youtube" && <div className={styles.transport}>
-        <button data-analytics-click={countdown !== null ? "score_countdown_cancel_click" : playing ? "score_pause_click" : "score_play_click"} className={styles.playButton} onClick={togglePlayback} disabled={!readyToPlay || loading || restoring || deleting} aria-label={t(playing ? "일시 정지" : "재생")}>
-          <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false">{playing ? <><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></> : <path d="M8 5v14l11-7z"/>}</svg>
-        </button>
-        <div className={styles.nowPlaying}><strong>{title || t("새로운 연습을 시작하세요")}</strong><span>{saveError ? t("저장 확인 필요 · 메뉴에서 다시 저장해 주세요") : loading ? t("악보 분석 중") : countdown !== null ? t("선택한 마디에서 시작할 준비 중") : !fileName ? t("PDF 악보를 먼저 열어주세요") : !videoId ? t("메뉴에서 YouTube 링크를 연결하세요") : !playerReady ? t("YouTube 연결 중") : activeIndex >= 0 ? t("{number}마디 · {step}/{total}", { number: activeIndex + 1, step: playbackStep + 1, total: playbackOrder.length }) : t("재생 준비 완료")}</span></div>
-        {videoId && <span className={styles.clock}>{formatTime(time)} <span>/ {formatTime(duration)}</span></span>}
-        <div className={styles.playbackOptions}>
-        <button data-analytics-click="score_repeat_toggle_click" className={styles.repeatButton} aria-pressed={repeatAll} aria-label={t(repeatAll ? "전체 반복 끄기" : "전체 반복 켜기")} title={t(repeatAll ? "전체 반복 끄기" : "전체 반복 켜기")} disabled={!readyToPlay || loading || restoring || deleting} onClick={() => { repeatAllRef.current = !repeatAllRef.current; setRepeatAll(repeatAllRef.current); if (repeatAllRef.current) clearMeasureLoop(); }}>
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/></svg>
-        </button>
-          <MeasureLoopControl loop={measureLoop} count={measures.length} current={activeIndex + 1} disabled={!readyToPlay || !measures.length || loading || restoring || deleting} onOpen={() => setExpanded(false)} onApply={applyMeasureLoop} onClear={clearMeasureLoop}/>
-          <PlaybackSpeed rate={playbackRate} minimum={minimumPlaybackRate} disabled={!readyToPlay || loading || restoring || deleting || countdown !== null || minimumPlaybackRate >= 1} onOpen={() => setExpanded(false)} onChange={changePlaybackRate}/>
-        </div>
-      </div>}
-      <div className={styles.progress} aria-hidden="true"><span style={{ width: `${Math.min(100, mode === "score" ? scoreAudio.beat / Math.max(1,scoreAudio.totalBeats) * 100 : time / duration * 100)}%` }}/></div>
-      <div id="practice-menu" className={styles.drawerBody} hidden={!expanded}>
-        <div className={styles.menuHeading}><h2>{t(libraryOpen ? "악보 목록" : "현재 곡 설정")}</h2><button data-analytics-click="score_pdf_open_click" className={styles.primaryButton} onClick={openFile} disabled={loading || restoring || deleting}>{t("＋ 새 악보 추가")}</button></div>
+      <div id="practice-menu" ref={menuRef} className={styles.drawerBody} hidden={!expanded} role="region" aria-labelledby="practice-menu-title">
+        <div className={styles.menuHeading}><h2 id="practice-menu-title" ref={menuHeadingRef} tabIndex={-1}>{t(libraryOpen ? "악보 목록" : "현재 곡 설정")}</h2><div className={styles.menuActions}>{libraryOpen && <button data-analytics-click="score_pdf_open_click" className={styles.primaryButton} onClick={openFile} disabled={loading || restoring || deleting}>{t("＋ 새 악보 추가")}</button>}<button className={styles.closeMenu} aria-label={t("메뉴 접기")} onClick={closeMenu}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div></div>
         {saveError && <div className={styles.saveError} role="alert"><span>{t(saveError)}</span>{currentSongRef.current && <button data-analytics-click="score_save_retry_click" onClick={() => storeMetadata({})}>{t("다시 저장")}</button>}</div>}
         <section id="score-library" hidden={!libraryOpen} aria-label={t("악보 목록")}>
           {!songs.length ? <p className={styles.libraryEmpty}>{t("아직 저장한 곡이 없어요. 첫 악보를 추가해 보세요.")}</p> : <ul className={styles.songList}>{songs.map(song => <li key={song.id} className={song.id === currentSongRef.current?.id ? styles.selectedSong : ""}>
@@ -1626,21 +1631,57 @@ export default function ScoreSyncPage() {
           <p className={styles.storageNote}>{t("이 브라우저에 저장됩니다. 브라우저 데이터를 지우면 보관함도 삭제돼요.")}</p>
         </section>
         <section hidden={libraryOpen} aria-label={t("현재 곡 설정")}>
-          <div className={`${styles.setupGrid} ${mode === "score" ? styles.audioGrid : ""}`}>
-            <div className={styles.connection}>{mode === "score" && <ScoreAudioSettings audio={scoreAudio} measures={scoreAudio.measures}/>}<div hidden={mode === "score"}><YoutubeSearch value={url} disabled={!pages.length || loading || restoring || deleting} isLink={!!getVideoId(url)} onChange={updateYoutubeUrl} onConnect={attachYoutube}/>
-              {readyToPlay && <p className={styles.readyHint}>{t("● 연결됐어요. 재생 버튼을 누르거나 악보의 마디를 눌러보세요.")}</p>}
-              </div><details className={styles.syncSettings} open><summary data-analytics-click="score_sync_toggle_click">{t(mode === "score" ? "연주 설정" : "싱크 조절")} <span>{t(mode === "score" ? "BPM · 박자" : "BPM · 박자 · 시작 시간")}</span></summary><fieldset disabled={!pages.length || loading || restoring || deleting}>
-                <div className={styles.settingsRow}><label>{t(tempoDetected ? "감지한 BPM" : "BPM")}<input data-analytics-change="score_bpm_change" aria-describedby={bpmNeedsInput ? "bpm-guidance" : undefined} type="number" inputMode="decimal" min="30" max="300" step="any" value={bpmInput ?? bpm} onChange={event => setBpmInput(event.target.value)} onBlur={event => { const value = event.currentTarget.value; setBpmInput(null); if (value.trim()) updateBpm(Number(value)); }} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}/></label><label>{t(mode === "score" && scoreAudio.measures[scoreAudio.measure]?.meter ? "악보 박자" : "한 마디 박자")}{mode === "score" && scoreAudio.measures[scoreAudio.measure]?.meter ? <input readOnly value={scoreAudio.measures[scoreAudio.measure].meter}/> : <select data-analytics-change="score_beats_change" value={beatsPerMeasure} onChange={event => updateBeatsPerMeasure(Number(event.target.value))}>{[2,3,4,5,6,7,8,9,10,11,12].map(beats => <option key={beats} value={beats}>{t("{beats}박", { beats })}</option>)}</select>}</label>
-                <label hidden={mode === "score"}>{t("첫 마디 시작 (초)")}<input data-analytics-change="score_offset_change" aria-label={t("악보 첫 마디 시작 시간 (초)")} type="number" inputMode="decimal" min="0" step="0.1" value={offset} onFocus={event => event.currentTarget.select()} onChange={event => { const value = Number(event.target.value); if (!Number.isFinite(value) || value < 0) return; setOffset(value); storeMetadata({ offset: value }); }}/></label></div>
-                <label className={styles.countInSetting}>{t("시작 전 카운트")}<select data-analytics-change="score_count_in_change" value={countInSeconds} disabled={!pages.length || loading || restoring || deleting || countdown !== null || scoreAudio.countdown !== null} onChange={event => { const value = countInSecondsOrDefault(Number(event.target.value)); setCountInSeconds(value); storeMetadata({ countInSeconds: value }); }}>{[0, 1, 2, 3, 4].map(seconds => <option key={seconds} value={seconds}>{seconds === 0 ? t("0초 (카운트 없음)") : t("{seconds}초", { seconds })}</option>)}</select></label>
-                <p id="bpm-guidance">{bpmNeedsInput ? tempoWarning : t(mode === "score" ? "BPM을 낮추면 천천히 들을 수 있어요. 설정은 이 곡에 자동 저장됩니다." : "음원과 악보가 어긋날 때만 조절하세요. 설정은 이 곡에 자동 저장됩니다.")}</p>
-              </fieldset></details>
-              {measures.length > 0 && <NavigationEditor key={currentSongRef.current?.id} measures={measures} saved={navigationEdits} disabled={loading || restoring || deleting} onSave={saveNavigationEdits}/>}
+          <div className={styles.setupGrid}>
+            <div className={styles.connection}>
+              {mode === "score" && <ScoreAudioSettings audio={scoreAudio} measures={scoreAudio.measures}/>}
+              <div hidden={mode === "score"}>
+                <label className={styles.sourceLabel} htmlFor="youtube-link">YouTube</label>
+                <YoutubeSearch value={url} disabled={!pages.length || loading || restoring || deleting} isLink={!!getVideoId(url)} onChange={updateYoutubeUrl} onConnect={attachYoutube}/>
+                {readyToPlay && <p className={styles.readyHint}>{t("YouTube 연결됨")}</p>}
+              </div>
             </div>
-            <div className={styles.videoArea} hidden={mode === "score"}><div className={styles.miniPlayer} hidden={!videoId}><div ref={playerHostRef}/></div>{!videoId && <div className={styles.videoPlaceholder}><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z"/></svg><p>{t("연결한 영상이 여기에 표시됩니다")}</p></div>}</div>
+            <details className={styles.syncSettings} open>
+              <summary data-analytics-click="score_sync_toggle_click">{t(mode === "score" ? "연주 설정" : "싱크 조절")}</summary>
+              <fieldset disabled={!pages.length || loading || restoring || deleting}>
+                <div className={styles.settingsRow}>
+                  <label>{t("BPM")}<input aria-label={t(tempoDetected ? "감지한 BPM" : "BPM")} data-analytics-change="score_bpm_change" aria-describedby={bpmNeedsInput ? "bpm-guidance" : undefined} type="number" inputMode="decimal" min="30" max="300" step="any" value={bpmInput ?? bpm} onChange={event => setBpmInput(event.target.value)} onBlur={event => { const value = event.currentTarget.value; setBpmInput(null); if (value.trim()) updateBpm(Number(value)); }} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}/></label>
+                  <label>{t("박자")}{mode === "score" && scoreAudio.measures[scoreAudio.measure]?.meter ? <input readOnly aria-label={t("악보 박자")} value={scoreAudio.measures[scoreAudio.measure].meter}/> : <select aria-label={t("한 마디 박자")} data-analytics-change="score_beats_change" value={beatsPerMeasure} onChange={event => updateBeatsPerMeasure(Number(event.target.value))}>{[2,3,4,5,6,7,8,9,10,11,12].map(beats => <option key={beats} value={beats}>{beats}</option>)}</select>}</label>
+                  <label hidden={mode === "score"}>{t("첫 마디(초)")}<input data-analytics-change="score_offset_change" aria-label={t("악보 첫 마디 시작 시간 (초)")} type="number" inputMode="decimal" min="0" step="0.1" value={offset} onFocus={event => event.currentTarget.select()} onChange={event => { const value = Number(event.target.value); if (!Number.isFinite(value) || value < 0) return; setOffset(value); storeMetadata({ offset: value }); }}/></label>
+                </div>
+                <label className={styles.countInSetting}>{t("시작 전 카운트")}<select data-analytics-change="score_count_in_change" value={countInSeconds} disabled={!pages.length || loading || restoring || deleting || countdown !== null || scoreAudio.countdown !== null} onChange={event => { const value = countInSecondsOrDefault(Number(event.target.value)); setCountInSeconds(value); storeMetadata({ countInSeconds: value }); }}>{[0, 1, 2, 3, 4].map(seconds => <option key={seconds} value={seconds}>{seconds === 0 ? t("0초 (카운트 없음)") : t("{seconds}초", { seconds })}</option>)}</select></label>
+                {bpmNeedsInput && <p id="bpm-guidance" role="status">{tempoWarning}</p>}
+              </fieldset>
+            </details>
           </div>
+          {measures.length > 0 && <NavigationEditor key={currentSongRef.current?.id} measures={measures} saved={navigationEdits} disabled={loading || restoring || deleting} onSave={saveNavigationEdits}/>}
         </section>
       </div>
+      {pages.length > 0 && mode === "score" && <ScoreAudioTransport audio={scoreAudio} measures={scoreAudio.measures} busy={loading || restoring || deleting} onOpen={() => setExpanded(false)}/>}
+      {pages.length > 0 && mode === "youtube" && !videoId && !expanded && <div className={styles.transport}>
+        <strong>{t("악보 싱크")}</strong>
+        <button className={styles.primaryButton} aria-controls="practice-menu" data-analytics-click="score_menu_toggle_click" onClick={() => { setLibraryOpen(false); setExpanded(true); }}>{t("YouTube 연결")}</button>
+      </div>}
+      <div className={styles.videoRow} hidden={!showVideo}>
+        <div className={styles.miniPlayer}><div ref={playerHostRef}/></div>
+        {showVideo && <div className={styles.transport}>
+          <button data-analytics-click={countdown !== null ? "score_countdown_cancel_click" : playing ? "score_pause_click" : "score_play_click"} className={styles.playButton} onClick={togglePlayback} disabled={!readyToPlay || loading || restoring || deleting} aria-label={t(playing ? "일시 정지" : "재생")}>
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false">{playing ? <><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></> : <path d="M8 5v14l11-7z"/>}</svg>
+          </button>
+          <div className={styles.nowPlaying}>
+            <strong>{activeIndex >= 0 ? t("{number}번 마디", { number: activeIndex + 1 }) : t("악보 싱크")}</strong>
+            <span>{saveError ? t("저장 필요") : loading ? t("악보 분석 중") : countdown !== null ? t("시작 준비 중") : !playerReady ? t("연결 중") : activeIndex >= 0 ? `${playbackStep + 1} / ${playbackOrder.length}` : t("재생 준비 완료")}</span>
+          </div>
+          <span className={styles.clock}>{formatTime(time)} <span>/ {formatTime(duration)}</span></span>
+          <div className={styles.playbackOptions}>
+          <button data-analytics-click="score_repeat_toggle_click" className={styles.repeatButton} aria-pressed={repeatAll} aria-label={t(repeatAll ? "전체 반복 끄기" : "전체 반복 켜기")} title={t(repeatAll ? "전체 반복 끄기" : "전체 반복 켜기")} disabled={!readyToPlay || loading || restoring || deleting} onClick={() => { repeatAllRef.current = !repeatAllRef.current; setRepeatAll(repeatAllRef.current); if (repeatAllRef.current) clearMeasureLoop(); }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/></svg><span className={styles.optionLabel}>{t("전체 반복")}</span>
+          </button>
+            <MeasureLoopControl loop={measureLoop} count={measures.length} current={activeIndex + 1} disabled={!readyToPlay || !measures.length || loading || restoring || deleting} onOpen={() => setExpanded(false)} onApply={applyMeasureLoop} onClear={clearMeasureLoop}/>
+            <PlaybackSpeed rate={playbackRate} minimum={minimumPlaybackRate} disabled={!readyToPlay || loading || restoring || deleting || countdown !== null || minimumPlaybackRate >= 1} onOpen={() => setExpanded(false)} onChange={changePlaybackRate}/>
+          </div>
+        </div>}
+      </div>
+      <div className={styles.progress} hidden={!pages.length || (mode === "youtube" && !videoId)} aria-hidden="true"><span style={{ width: `${Math.min(100, mode === "score" ? scoreAudio.beat / Math.max(1,scoreAudio.totalBeats) * 100 : time / duration * 100)}%` }}/></div>
     </footer>
   </main>;
 }

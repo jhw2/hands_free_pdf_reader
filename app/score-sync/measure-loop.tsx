@@ -44,7 +44,7 @@ export default function MeasureLoopControl({ loop, count, current, disabled, onO
           setError("");
         }
         setOpen(value => !value);
-      }}>{loop ? `${loop.startMeasure}–${loop.endMeasure}` : "A–B"}</button>
+      }}>{loop ? `${loop.startMeasure}–${loop.endMeasure}` : <>A–B<span className={styles.optionLabel}>{t("반복")}</span></>}</button>
     {open && !disabled && <form id="measure-loop-panel" className={styles.speedPanel} role="dialog" aria-label={t("구간 반복")} noValidate
       onSubmit={event => {
         event.preventDefault();

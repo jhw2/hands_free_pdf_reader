@@ -30,7 +30,7 @@ export default function PlaybackSpeed({ rate, minimum, disabled, onOpen, onChang
     onKeyDown={event => { if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); close(); } }}
     onBlurCapture={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
     <button ref={trigger} className={styles.speedTrigger} data-analytics-click="score_speed_toggle_click" disabled={disabled}
-      aria-label={t("재생 속도")} aria-haspopup="dialog" aria-expanded={open && !disabled} aria-controls="playback-speed-panel" onClick={() => { if (!open) onOpen(); setOpen(value => !value); }}>{rate.toFixed(2)}×</button>
+      aria-label={t("재생 속도")} aria-haspopup="dialog" aria-expanded={open && !disabled} aria-controls="playback-speed-panel" onClick={() => { if (!open) onOpen(); setOpen(value => !value); }}><span className={styles.optionLabel}>{t("배속")}</span>{rate.toFixed(2)}×</button>
     {open && !disabled && <div id="playback-speed-panel" className={styles.speedPanel} role="dialog" aria-label={t("재생 속도")}>
       <div className={styles.speedHeading}><strong>{t("재생 속도")}</strong><button className={styles.speedClose} aria-label={t("배속 설정 닫기")} onClick={close}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
       <output className={styles.speedValue}>{rate.toFixed(2)}×</output>

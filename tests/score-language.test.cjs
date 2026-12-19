@@ -44,6 +44,9 @@ test('the score page renders its intro, controls, and accessibility labels in En
   assert.match(html, /<h1>[^<]*YouTube<br\/?>(?:[^<]*PDF score)<\/h1>/);
   for (const text of ['Open a PDF score', 'Sync settings', 'Beats per measure', 'My scores']) assert.ok(html.includes(text), text);
   assert.match(html, /aria-label="Choose a PDF score"/);
+  assert.match(html, /<footer[^>]* hidden=""/);
+  assert.match(html, /aria-label="Sync with music" aria-pressed="true"/);
+  assert.match(html, /aria-label="Play score" aria-pressed="false"/);
 });
 
 test('search UI is English while user queries, video titles, and channels retain their original text', () => {
@@ -83,7 +86,7 @@ test('repeat validation interpolates translated errors and retains the Korean de
 
 test('literal translation keys used throughout both pages exist in the shared English dictionary', () => {
   const missing = [];
-  for (const file of ['app/page.tsx', 'app/score-sync/page.tsx', 'app/score-sync/youtube-search.tsx', 'app/score-sync/navigation-editor.tsx', 'app/score-sync/navigation-edits.ts']) {
+  for (const file of ['app/page.tsx', 'app/score-sync/page.tsx', 'app/score-sync/youtube-search.tsx', 'app/score-sync/score-audio-controls.tsx', 'app/score-sync/measure-loop.tsx', 'app/score-sync/playback-speed.tsx', 'app/score-sync/navigation-editor.tsx', 'app/score-sync/navigation-edits.ts']) {
     const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const check = node => {
       if (ts.isStringLiteral(node) && !Object.hasOwn(english, node.text)) missing.push(`${file}: ${node.text}`);

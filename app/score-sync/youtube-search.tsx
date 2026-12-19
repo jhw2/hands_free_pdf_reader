@@ -49,7 +49,7 @@ export default function YoutubeSearch({ value, disabled, isLink, onChange, onCon
       <input id="youtube-link" type="search" autoComplete="off" autoCapitalize="none" spellCheck={false} value={value} disabled={disabled} maxLength={500}
         onChange={event => onChange(event.target.value)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
         onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }}
-        placeholder={t("노래 제목 검색 또는 YouTube 링크 붙여넣기")} aria-label={t("노래 제목 검색 또는 YouTube 링크")} aria-controls={searchable ? "youtube-results" : undefined}/>
+        placeholder={t("곡 제목 또는 링크")} aria-label={t("노래 제목 검색 또는 YouTube 링크 붙여넣기")} aria-controls={searchable ? "youtube-results" : undefined}/>
       <button onClick={submit} disabled={disabled || !query}>{t(isLink ? "연결" : "검색")}</button>
     </div>
     {searchable && <div id="youtube-results" className={styles.searchResults}>

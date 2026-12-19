@@ -49,6 +49,19 @@ test('off, pause, pending measure seeks, unready and disposed players cannot res
   for (const data of [-1, 1, 2, 3, 5]) h.change({ data });
   assert.deepEqual(h.commands, []);
 });
+test('native YouTube controls update playback intent except during a count-in or seek', () => {
+  const h = session();
+  h.change({ data: 2 });
+  assert.equal(h.env.desiredPlayingRef.current, false);
+  h.change({ data: 1 });
+  assert.equal(h.env.desiredPlayingRef.current, true);
+  h.env.keyboardSeekRef.current = { target: 45 };
+  h.change({ data: 2 });
+  assert.equal(h.env.desiredPlayingRef.current, true);
+  const counting = session({ desired: false, countdown: 42 });
+  counting.change({ data: 1 });
+  assert.equal(counting.env.desiredPlayingRef.current, false);
+});
 test('toggling repeat takes effect immediately in the existing player callback', () => {
   const h = session({ repeat: false });
   h.toggle(); h.change({ data: 0 });
