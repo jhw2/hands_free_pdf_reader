@@ -1,7 +1,7 @@
 import type { PDFPageProxy } from "pdfjs-dist";
 
 export type ScoreNote = { beat: number; duration: number; midi: number; x: number; tieIn?: boolean; bend?: number; muted?: boolean; grace?: boolean; harmonic?: boolean; part?: number; string?: number; voice?: "guitar" | "bass"; notatedBeat?: number };
-export type NotationMeasure = { kind: "drums" | "tab" | "pitched" | "unknown"; beats: number; meter?: string; inferredRhythm?: boolean; parts?: NotationMeasure[]; notes: ScoreNote[]; rests?: {beat:number;duration:number;x:number}[]; voice?: "guitar" | "bass"; issue?: string };
+export type NotationMeasure = { kind: "drums" | "tab" | "pitched" | "unknown"; beats: number; meter?: string; tuningOffset?: number; inferredRhythm?: boolean; parts?: NotationMeasure[]; notes: ScoreNote[]; rests?: {beat:number;duration:number;x:number}[]; voice?: "guitar" | "bass"; issue?: string };
 export type NotationText = { text: string; x: number; y: number; width: number; height: number; fontFamily?: string };
 type Point = { x: number; y: number };
 export type NotationPath = { points: Point[]; curved: boolean; filled: boolean; left: number; right: number; top: number; bottom: number };
@@ -212,6 +212,7 @@ function beamCount(paths: NotationPath[], x: number, tip: number, spacing: numbe
 export function readNotationMeasures(boxes: Box[], text: NotationText[], paths: NotationPath[], width: number, fallbackBeats = 4, initialMeter?: string, initialPrevious?: NotationMeasure | NotationMeasure[]): NotationMeasure[] {
   const staves=notationStaves(paths,width), legacy=text.some(t=>isLegacyMaestro(t.fontFamily));
   const history=initialPrevious ? Array.isArray(initialPrevious) ? initialPrevious.slice(-2) : [initialPrevious] : [];
+  const tuningOffset=text.some(t=>/^\s*<?\s*half[ -]+step[ -]+down[ -]+tuning\s*>?\s*$/i.test(t.text)) ? -1 : history.at(-1)?.tuningOffset ?? 0;
   let meter=initialMeter;
   return boxes.map(box=>{
     const previous=history.at(-1), twoBack=history.at(-2);
@@ -227,7 +228,7 @@ export function readNotationMeasures(boxes: Box[], text: NotationText[], paths: 
       const partPaths=paths.filter(p=>p.top>=lower && p.bottom<upper);
       const above=staves[i-1];
       const companion=!rhythmOnly && tabs.includes(staff) && above?.lines.length===5 && candidates.includes(above) ? decode(above,part,undefined,true) : undefined;
-      return readStaffMeasures([{...box,staffTop:staff.lines[0],staffBottom:staff.lines.at(-1)!,spacing:staff.spacing}],partText,partPaths,width,fallbackBeats,meter,previous?.parts?.[part] ?? (parts.length===1 ? previous : undefined),anchors,rhythmOnly,companion,legacy,twoBack?.parts?.[part] ?? (parts.length===1 ? twoBack : undefined))[0];
+      return readStaffMeasures([{...box,staffTop:staff.lines[0],staffBottom:staff.lines.at(-1)!,spacing:staff.spacing}],partText,partPaths,width,fallbackBeats,meter,previous?.parts?.[part] ?? (parts.length===1 ? previous : undefined),anchors,rhythmOnly,companion,legacy,twoBack?.parts?.[part] ?? (parts.length===1 ? twoBack : undefined),tuningOffset)[0];
     };
     const results=parts.map((staff,part)=>decode(staff,part));
     const anchors=results.filter(r=>!r.issue).flatMap(r=>[...r.notes.filter(n=>!n.grace).map(n=>({...n,beat:n.notatedBeat ?? n.beat})),...(r.rests??[]).filter(n=>n.duration<r.beats)]);
@@ -239,7 +240,7 @@ export function readNotationMeasures(boxes: Box[], text: NotationText[], paths: 
   });
 }
 
-function readStaffMeasures(boxes: Box[], text: NotationText[], paths: NotationPath[], width: number, fallbackBeats = 4, initialMeter?: string, previous?: NotationMeasure, anchors?: {x:number;beat:number}[], rhythmOnly=false, companion?: NotationMeasure, legacy=false, twoBack?: NotationMeasure): NotationMeasure[] {
+function readStaffMeasures(boxes: Box[], text: NotationText[], paths: NotationPath[], width: number, fallbackBeats = 4, initialMeter?: string, previous?: NotationMeasure, anchors?: {x:number;beat:number}[], rhythmOnly=false, companion?: NotationMeasure, legacy=false, twoBack?: NotationMeasure, tuningOffset=0): NotationMeasure[] {
 
   const staves = notationStaves(paths,width);
   const symbols = text.filter(t=>t.text.trim()).map(t=>({ ...t, code: t.text.codePointAt(0)!, baseline: t.y+t.height }));
@@ -259,11 +260,11 @@ function readStaffMeasures(boxes: Box[], text: NotationText[], paths: NotationPa
     const sp = staff.spacing, top = staff.lines[0], bottom = staff.lines.at(-1)!;
     const clef = clefs.filter(c=>Math.abs(c.baseline-(top+bottom)/2)<sp*4 && c.x <= box.pixelRight).at(-1);
     result.kind = tab ? "tab" : clef && [0xe069,0xe06a].includes(clef.code) ? "drums" : clef ? "pitched" : "unknown";
-    if(tab)result.voice=tab.lines.length===4 ? "bass" : "guitar";
+    if(tab){result.voice=tab.lines.length===4 ? "bass" : "guitar";if(tuningOffset)result.tuningOffset=tuningOffset;}
     const inBar = symbols.filter(t=>t.x+t.width/2 >= box.pixelLeft+sp*.05 && t.x+t.width/2 < box.pixelRight-sp*.05 && t.baseline >= top-sp*(rhythmOnly ? 6 : 4) && t.baseline <= bottom+sp*(rhythmOnly ? 6 : 4));
     const localPaths = paths.filter(p=>p.right >= box.pixelLeft && p.left < box.pixelRight && p.bottom >= top-sp*5 && p.top <= bottom+sp*5);
     const maestro=!!tab && (legacy || symbols.some(t=>isLegacyMaestro(t.fontFamily)));
-    const repeatTwo=maestro ? symbols.find(t=>t.text==="«" && isLegacyMaestro(t.fontFamily) && t.baseline>=top && t.baseline<=bottom
+    const repeatTwo=maestro ? symbols.find(t=>(t.text==="«" || t.code===0xf0c7) && isLegacyMaestro(t.fontFamily) && t.baseline>=top && t.baseline<=bottom
       && Math.min(Math.abs(t.x+t.width/2-box.pixelLeft),Math.abs(t.x+t.width/2-box.pixelRight))<sp*.6) : undefined;
     if(repeatTwo || inBar.some(t=>t.code===0xf0d4 && isLegacyMaestro(t.fontFamily))){
       const source=repeatTwo ? twoBack : previous;
@@ -279,7 +280,7 @@ function readStaffMeasures(boxes: Box[], text: NotationText[], paths: NotationPa
     if(!rhythmOnly && !maestro && bends.length && !inBar.some(t=>/^(?:½|1\/2|full)$/.test(t.text.trim()))) return fail("붙임줄이나 주법 표기를 아직 정확히 읽을 수 없어요.");
     if (inBar.some(t=>/^[357]$/.test(t.text) && (!maestro || t.text!=="3" || t.height<sp*1.35) && t.baseline<top-sp && t.x>box.pixelLeft+sp*2 && t.height<sp*1.5)) return fail("잇단음표를 아직 정확히 읽을 수 없어요.");
     const stems = localPaths.filter(p=>!p.curved && p.right-p.left < sp*.25 && p.bottom-p.top > sp*.8 && p.bottom-p.top < sp*12
-      && (p.bottom-p.top>sp*1.4 || beamCount(localPaths,p.left,p.top,sp)>0 || beamCount(localPaths,p.left,p.bottom,sp)>0));
+      && (p.bottom-p.top>sp*1.4 || maestro && (p.top<top && p.bottom>top || p.top<bottom && p.bottom>bottom) || beamCount(localPaths,p.left,p.top,sp)>0 || beamCount(localPaths,p.left,p.bottom,sp)>0));
     const harmonics=new Map<typeof symbols[number],number>(), annotations=new Set<typeof symbols[number]>();
     if(tab)for(const mark of inBar.filter(t=>/^<\d{1,2}>$/.test(t.text))){
       const ownStem=stems.some(p=>p.bottom>bottom+sp*.7 && Math.abs(p.left-mark.x-mark.width/2)<sp*.25);
@@ -290,6 +291,10 @@ function readStaffMeasures(boxes: Box[], text: NotationText[], paths: NotationPa
       if(interval===undefined)return fail("하모닉스 표기를 아직 정확히 읽을 수 없어요.");
       harmonics.set(base ?? mark,interval);if(base)annotations.add(mark);
     }
+    // Compare frets with this staff's printed size; TAB line spacing varies independently.
+    const fretHeights=tab ? symbols.filter(t=>/^\d{1,2}$/.test(t.text) && !/italic|oblique/i.test(t.fontFamily ?? "") && t.x>=staff.left && t.x<staff.right
+      && t.baseline-t.height*.3>=top-sp*.35 && t.baseline-t.height*.3<=bottom+sp*.35).map(t=>t.height) : [];
+    const regularFretHeight=Math.max(0,...fretHeights);
     type Event = { x: number; y: number; duration: number; midi: number | null; voice: number; stem?: NotationPath; tieIn?: boolean; bend?: number; muted?: boolean; harmonic?: boolean; string?: number; slash?: boolean; grace?: boolean; tip?: number };
     const events: Event[] = [];
     let unknown = false;
@@ -344,7 +349,7 @@ function readStaffMeasures(boxes: Box[], text: NotationText[], paths: NotationPa
         string = Math.round((y-top)/sp); const tuning = staff.lines.length===6 ? [64,59,55,50,45,40] : [43,38,33,28];
         const fret=[0xe0a9,0xf0f3].includes(s.code) || /^[xX]$/.test(s.text) || s.text.startsWith("<") ? 0 : Number(s.text.replace(/[()]/g,""));
         if (string<0 || string>=tuning.length || Math.abs(y-top-string*sp)>sp*.35 || fret>24) { unknown = true; continue; }
-        midi = tuning[string]+fret+(harmonics.get(s) ?? 0);
+        midi = tuning[string]+tuningOffset+fret+(harmonics.get(s) ?? 0);
       } else {
         const step = Math.round((bottom-y)/(sp/2));
         if (Math.abs(bottom-y-step*sp/2)>sp*.2) { unknown = true; continue; }
@@ -364,7 +369,7 @@ function readStaffMeasures(boxes: Box[], text: NotationText[], paths: NotationPa
         }
       }
       const bend=tab && inBar.some(t=>/^(?:½|1\/2|full)$/.test(t.text.trim())) && bends.some(p=>Math.abs(p.left-x)<sp && Math.abs(p.bottom-y)<sp) ? (inBar.some(t=>t.text.trim()==="full") ? 2 : 1) : undefined;
-      events.push({ x:rhythmOnly && stem ? (stem.left+stem.right)/2-direction*s.width/2 : x, y, duration, midi, voice: tab || rhythmOnly ? -1 : direction, stem, tip:stem && (direction===1 ? stem.top : stem.bottom), ...(maestro && (s.code===0xe0a9 ? s.height<sp*3.6 : /^\d+$/.test(s.text) && s.height<sp*1.08) ? {grace:true} : {}), ...(tieIn ? {tieIn:true} : {}), ...(bend ? {bend} : {}), ...(tab && (/^[xX]$/.test(s.text) || s.code===0xe0a9) ? {muted:true} : {}), ...(string!==undefined ? {string} : {}), ...(s.code===0xf0f3 ? {slash:true} : {}), ...(harmonics.has(s) ? {harmonic:true} : {}) });
+      events.push({ x:rhythmOnly && stem ? (stem.left+stem.right)/2-direction*s.width/2 : x, y, duration, midi, voice: tab || rhythmOnly ? -1 : direction, stem, tip:stem && (direction===1 ? stem.top : stem.bottom), ...(maestro && (s.code===0xe0a9 ? s.height<sp*3.6 : /^\d+$/.test(s.text) && s.height<regularFretHeight*.9) ? {grace:true} : {}), ...(tieIn ? {tieIn:true} : {}), ...(bend ? {bend} : {}), ...(tab && (/^[xX]$/.test(s.text) || s.code===0xe0a9) ? {muted:true} : {}), ...(string!==undefined ? {string} : {}), ...(s.code===0xf0f3 ? {slash:true} : {}), ...(harmonics.has(s) ? {harmonic:true} : {}) });
     }
     if(tab) for(const p of localPaths) {
       if(!p.filled || p.left<box.pixelLeft || p.right>box.pixelRight)continue;

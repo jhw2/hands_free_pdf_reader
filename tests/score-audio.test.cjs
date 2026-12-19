@@ -518,3 +518,40 @@ test('Summer reads large frets, muted notes, rhythmic slashes and the two-bar re
   const withoutHistory=notation.readNotationMeasures(...fixture.pageRepeat[1],4,'4/4');assert.ok(withoutHistory[0].issue,'a repeat must not invent its missing source');
   const rest=decode([fixture.halfRest])[3];assert.equal(rest.issue,undefined);assert.deepEqual(rest.parts[0].rests.map(r=>[r.beat,r.duration]),[[2,2]]);
 });
+
+test('wide TAB spacing keeps normal frets rhythmic and identifies actual reduced-size grace notes',()=>{
+  const [page]=require('./fixtures/magic-carpet-notation.json');
+  const bars=notation.readNotationMeasures(...page);
+  assert.equal(bars.length,9);assert.ok(bars.every(b=>!b.issue&&b.parts.length===2));
+  assert.ok(bars[1].notes.every(n=>!n.grace));
+  const rhythm=part=>[...new Map(part.notes.filter(n=>!n.grace).map(n=>[n.beat,n.duration]))];
+  assert.deepEqual(rhythm(bars[1].parts[0]),Array.from({length:8},(_,i)=>[i/2,.5]));
+  assert.deepEqual(rhythm(bars[2].parts[0]),[[0,.5],[.5,.5],[1,.5],[1.5,.5],[2,.5],[2.5,.5],[3,1]],'the short stem at beat 3 is a quarter note');
+  const grace=bars[2].parts[1].notes.filter(n=>n.grace);
+  assert.equal(grace.length,1);assert.equal(grace[0].beat,1.92);assert.equal(grace[0].duration,.05);
+});
+
+test('Maestro private-use two-bar repeats replay both guitars rather than becoming silent measures',()=>{
+  const [page]=require('./fixtures/magic-carpet-notation.json');
+  const bars=notation.readNotationMeasures(...page);
+  const notes=bar=>bar.parts.map(p=>p.notes.map(n=>[n.beat,n.duration,n.midi,!!n.tieIn,!!n.grace]));
+  for(const [copy,source] of [[3,1],[4,2],[5,3],[6,4]])assert.deepEqual(notes(bars[copy]),notes(bars[source]));
+  const missing=notation.readNotationMeasures([page[0][3]],...page.slice(1));
+  assert.ok(missing[0].issue,'a repeat without its source must not turn into a rest');
+});
+
+test('explicit half-step-down tuning changes TAB pitches and persists across page boundaries',()=>{
+  const [page,nextPage]=require('./fixtures/magic-carpet-notation.json');
+  const standard=[page[0],page[1].filter(t=>!t.text.includes('Half Step Down Tuning')),...page.slice(2)];
+  const normal=notation.readNotationMeasures(...standard), lowered=notation.readNotationMeasures(...page);
+  for(let i=0;i<lowered.length;i++){
+    assert.equal(lowered[i].tuningOffset,-1);
+    assert.deepEqual(lowered[i].notes.map(n=>n.midi),normal[i].notes.map(n=>n.midi-1));
+    assert.deepEqual(lowered[i].notes.map(n=>[n.beat,n.duration]),normal[i].notes.map(n=>[n.beat,n.duration]));
+  }
+  const next=notation.readNotationMeasures(...nextPage,4,'4/4',lowered.slice(-2));
+  const normalNext=notation.readNotationMeasures(...nextPage,4,'4/4',normal.slice(-2));
+  assert.ok(next.every(b=>!b.issue&&b.tuningOffset===-1));assert.ok(next[0].notes.length>0);
+  assert.deepEqual(next[0].notes.map(n=>n.midi),normalNext[0].notes.map(n=>n.midi-1));
+  assert.equal(notation.readNotationMeasures(...standard)[0].tuningOffset,undefined,'a new score does not inherit tuning');
+});
